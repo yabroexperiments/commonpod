@@ -28,9 +28,12 @@
  *   quality-declined/has-issues → failed · else → unknown
  */
 
+import { printFileOf } from "./files";
+import { requireRecipient, runPreDraftValidation } from "./validation";
 import type {
   CatalogVariant,
   CreateOrderDraftInput,
+  CreateOrderDraftOptions,
   PodOrderResult,
   PodOrderStatus,
   PodProvider,
@@ -203,7 +206,14 @@ export class PrintifyProvider implements PodProvider {
     };
   }
 
-  async createOrderDraft(input: CreateOrderDraftInput): Promise<PodOrderResult> {
+  async createOrderDraft(
+    input: CreateOrderDraftInput,
+    opts?: CreateOrderDraftOptions,
+  ): Promise<PodOrderResult> {
+    // Gates run BEFORE any request (incl. the shop lookup).
+    const recipient = requireRecipient(input, "printify");
+    const validation = await runPreDraftValidation(input, opts, "printify");
+    const printUrls = input.items.map((item) => printFileOf(item, "printify"));
     const shopId = await this.resolveShopId();
 
     for (const item of input.items) {
@@ -214,7 +224,7 @@ export class PrintifyProvider implements PodProvider {
       }
     }
 
-    const { first, last } = splitName(input.recipient.name);
+    const { first, last } = splitName(recipient.name);
     // API-created orders stay on-hold (= draft) until an explicit
     // send_to_production — no confirm flag exists or is needed.
     const order = await this.request<PrintifyOrder>(
@@ -223,31 +233,33 @@ export class PrintifyProvider implements PodProvider {
       {
         external_id: input.externalId,
         label: input.note?.slice(0, 100),
-        line_items: input.items.map((item) => ({
+        line_items: input.items.map((item, i) => ({
           blueprint_id: item.productId,
           print_provider_id: item.printProviderId,
           variant_id: item.variantId,
           quantity: item.quantity,
-          print_areas: { front: item.printFileUrl },
+          print_areas: { front: printUrls[i] },
         })),
         shipping_method: 1, // standard
         send_shipping_notification: false,
         address_to: {
           first_name: first,
           last_name: last,
-          email: input.recipient.email,
-          phone: input.recipient.phone,
-          country: input.recipient.countryCode,
-          region: input.recipient.stateCode ?? "",
-          address1: input.recipient.address1,
-          address2: input.recipient.address2,
-          city: input.recipient.city,
-          zip: input.recipient.zip,
+          email: recipient.email,
+          phone: recipient.phone,
+          country: recipient.countryCode,
+          region: recipient.stateCode ?? "",
+          address1: recipient.address1,
+          address2: recipient.address2,
+          city: recipient.city,
+          zip: recipient.zip,
         },
       },
     );
     // Create response can be sparse — read the order back for status+costs.
-    return this.getOrder(order.id);
+    const result = await this.getOrder(order.id);
+    if (validation) result.validation = validation;
+    return result;
   }
 
   async getOrder(providerOrderId: string): Promise<PodOrderResult> {

@@ -20,9 +20,12 @@
  *     failed, anything else→unknown.
  */
 
+import { printFileOf } from "./files";
+import { requireRecipient, runPreDraftValidation } from "./validation";
 import type {
   CatalogVariant,
   CreateOrderDraftInput,
+  CreateOrderDraftOptions,
   GenerateMockupsInput,
   GenerateMockupsResult,
   MockupImage,
@@ -179,34 +182,47 @@ export class PrintfulProvider implements PodProvider {
     };
   }
 
-  async createOrderDraft(input: CreateOrderDraftInput): Promise<PodOrderResult> {
+  async createOrderDraft(
+    input: CreateOrderDraftInput,
+    opts?: CreateOrderDraftOptions,
+  ): Promise<PodOrderResult> {
+    // Gates run BEFORE any request: a missing address or a failed file
+    // report never reaches Printful.
+    const recipient = requireRecipient(input, "printful");
+    const validation = await runPreDraftValidation(input, opts, "printful");
+    // Printful takes exactly one artwork per item: the `print` file.
+    // Other roles (preview, cutpath, …) are for manual exits and are
+    // not sent — the wire payload is unchanged from the printFileUrl era.
+    const printUrls = input.items.map((item) => printFileOf(item, "printful"));
     const order = await this.request<PrintfulOrder>(
       "POST",
       "/orders?confirm=false",
       {
         external_id: input.externalId,
         recipient: {
-          name: input.recipient.name,
-          address1: input.recipient.address1,
-          address2: input.recipient.address2,
-          city: input.recipient.city,
-          state_code: input.recipient.stateCode,
-          country_code: input.recipient.countryCode,
-          zip: input.recipient.zip,
-          email: input.recipient.email,
-          phone: input.recipient.phone,
+          name: recipient.name,
+          address1: recipient.address1,
+          address2: recipient.address2,
+          city: recipient.city,
+          state_code: recipient.stateCode,
+          country_code: recipient.countryCode,
+          zip: recipient.zip,
+          email: recipient.email,
+          phone: recipient.phone,
         },
-        items: input.items.map((item) => ({
+        items: input.items.map((item, i) => ({
           variant_id: item.variantId,
           quantity: item.quantity,
           name: item.name,
           retail_price: item.retailPrice,
-          files: [{ url: item.printFileUrl }],
+          files: [{ url: printUrls[i] }],
         })),
         packing_slip: input.note ? { message: input.note } : undefined,
       },
     );
-    return toResult(order);
+    const result = toResult(order);
+    if (validation) result.validation = validation;
+    return result;
   }
 
   async getOrder(providerOrderId: string): Promise<PodOrderResult> {

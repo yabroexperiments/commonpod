@@ -34,6 +34,24 @@ v1 surface: `getCatalogVariant` (config validation; keyless on
 Printful), `createOrderDraft` (ALWAYS draft — confirming charges money
 and is a separate explicit step), `getOrder`, optional `confirmOrder`.
 
+**Order form since 2026-12-20** (yabro-hq decision record
+`2026-12-19-target-profile-package-for-physical-outputs.md` §1.5; local
+record `docs/decisions/2026-12-20-order-form-files-roles-manual-adapters.md`):
+`items[].files[]` with a ROLE each (`printFileUrl` = legacy alias for the
+one `print` file; `src/files.ts` is the only place the two meet);
+`recipient` optional on the form but REQUIRED by vendor adapters
+(`requireRecipient`); `createOrderDraft(input, { validate })` runs the
+app's commonspec report per item BEFORE any request (`src/validation.ts`,
+`PodValidationError` on `fail`). Two manual adapters in `src/manual.ts`
+(`manual-email`, `local-queue`) share `ManualJob` + an app-injected
+`JobSink`; they never send outward and never call out.
+
+**Proofs:** `npm test` (node:test, offline, asserts WIRE BODIES against a
+stubbed fetch) and `scripts/golden-pod-payload.mjs --app <furrybooth>`
+(compiles the consumer's pinned `src/` from git and compares every
+recorded request byte for byte; `--negative` is the control). Both must
+be green before a consumer re-pins.
+
 Plus a second, non-adapter surface: **mockup imaging** (see below).
 
 Consumers: **furrybooth** (Printful, English market). Planned: a
@@ -89,9 +107,14 @@ package stance: dependency-free, storage-agnostic, raw RGBA buffers in/out.
 
 1. `src/<provider>.ts` implementing `PodProvider` (map statuses into
    `PodOrderStatus`; unknown → "unknown", never throw on status).
-2. Add the name to `ProviderName` in types.ts + the factory in index.ts.
+2. Add the name to `ProviderName` in types.ts + the factory in index.ts
+   + the CLOSED-set test in `src/test/contract.test.ts`.
 3. Document credentials env vars in README.
 4. Keep drafts-by-default semantics whatever the provider's API does.
+5. Gates first, request second: `requireRecipient` (vendors only),
+   `runPreDraftValidation`, `printFileOf` — all throw BEFORE any fetch.
+6. A machine or a shop with no API is a MANUAL adapter: reuse
+   `ManualProvider` with a new `ManualKind`, do not write I/O here.
 
 ## Gotchas
 
@@ -111,6 +134,12 @@ package stance: dependency-free, storage-agnostic, raw RGBA buffers in/out.
   (send_to_production) — that call starts charging/production.
 - Printify money fields are integer cents; adapters normalize to
   decimal strings (Printful's native format) at the boundary.
+- `files[]` wins over `printFileUrl` when both are set. A vendor item
+  needs EXACTLY one `print` file; two or zero throw before any request.
+- `PodOrderResult.validation` is set ONLY when a hook was passed — never
+  add the key as `undefined`, the golden runner compares results as JSON.
+- Manual adapters without a `sink` throw at construction; there is no
+  env var for "where do jobs go" on purpose (storage-agnostic).
 
 <!-- ECVP:BEGIN (managed by install-vet-protocol.sh — edit the yabro-hq copy, then re-run) -->
 > **🛡️ EXTERNAL CODE VETTING PROTOCOL — mandatory, ALL projects

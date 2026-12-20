@@ -22,7 +22,8 @@
     "build": "tsc",
     "prepare": "tsc",
     "clean": "rm -rf dist",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "tsc && node --test \"dist/test/**/*.test.js\""
   },
   "engines": {
     "node": ">=18"
